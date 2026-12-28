@@ -11,7 +11,7 @@ import {
 } from "react";
 
 import { useRouter } from "@/i18n/navigation";
-import { useGetMeQuery, useGetWorkspacesQuery } from "@/lib/redux/api";
+import { useGetBootstrapQuery } from "@/lib/redux/api";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { setActiveWorkspace } from "@/lib/redux/workspace-slice";
 import type {
@@ -55,23 +55,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         isError: meError,
         error: meQueryError,
         refetch: refetchMe,
-    } = useGetMeQuery(undefined, {
-        refetchOnMountOrArgChange: true,
-        refetchOnFocus: true,
+    } = useGetBootstrapQuery(undefined, {
+        refetchOnMountOrArgChange: 60,
     });
-
-    const {
-        data: workspaces,
-        isLoading: workspacesLoading,
-        isError: workspacesError,
-        refetch: refetchWorkspaces,
-    } = useGetWorkspacesQuery(undefined, {
-        skip: !me,
-        // The workspace list holds the task/project counters shown in the
-        // sidebar. Always revalidate it on mount so a persisted snapshot can
-        // never keep stale numbers after a reload.
-        refetchOnMountOrArgChange: true,
-    });
+    const workspaces = me?.workspaces;
 
     const unauthorized =
         getApiErrorStatus(meQueryError) === 401 ||
@@ -124,7 +111,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         };
     }, [me, workspace, workspaces]);
 
-    if (meLoading || (me && workspacesLoading)) {
+    if (meLoading) {
         return <PageLoader label={t("loading")} />;
     }
 
@@ -132,7 +119,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         return <PageLoader label={t("redirecting")} />;
     }
 
-    if (meError) {
+    if (meError && !me) {
         return (
             <div className="flex min-h-dvh flex-col items-center justify-center gap-3 px-6 text-center">
                 <p className="text-sm text-error">{t("loadError")}</p>
@@ -140,23 +127,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
                     type="button"
                     onClick={() => {
                         void refetchMe();
-                        void refetchWorkspaces();
                     }}
-                    className="h-9 rounded-lg bg-primary px-4 text-sm font-medium text-white"
-                >
-                    {t("retry")}
-                </button>
-            </div>
-        );
-    }
-
-    if (me && workspacesError) {
-        return (
-            <div className="flex min-h-dvh flex-col items-center justify-center gap-3 px-6 text-center">
-                <p className="text-sm text-error">{t("workspaceError")}</p>
-                <button
-                    type="button"
-                    onClick={() => void refetchWorkspaces()}
                     className="h-9 rounded-lg bg-primary px-4 text-sm font-medium text-white"
                 >
                     {t("retry")}
