@@ -69,6 +69,11 @@ export async function GET(_request: Request, { params }: Params) {
             throw new ApiError(404, "User not found", "NOT_FOUND");
         }
 
+        const [accessibleWorkspaceIds, taskFilter] = await Promise.all([
+            getAccessibleWorkspaceIds(currentUser),
+            taskScope(currentUser),
+        ]);
+
         const [memberships, assigned, created, settings] = await Promise.all([
             db
                 .select({
@@ -91,22 +96,18 @@ export async function GET(_request: Request, { params }: Params) {
                         eq(workspaceMembers.userId, id),
                         inArray(
                             workspaceMembers.workspaceId,
-                            await getAccessibleWorkspaceIds(currentUser),
+                            accessibleWorkspaceIds,
                         ),
                     ),
                 ),
             db
                 .select({ value: count() })
                 .from(tasks)
-                .where(
-                    and(eq(tasks.assigneeId, id), await taskScope(currentUser)),
-                ),
+                .where(and(eq(tasks.assigneeId, id), taskFilter)),
             db
                 .select({ value: count() })
                 .from(tasks)
-                .where(
-                    and(eq(tasks.creatorId, id), await taskScope(currentUser)),
-                ),
+                .where(and(eq(tasks.creatorId, id), taskFilter)),
             db
                 .select()
                 .from(userSettings)

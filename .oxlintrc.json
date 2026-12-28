@@ -1,0 +1,26 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oxc-project/oxc-project/main/npm/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "react", "unicorn"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn"
+  },
+  "ignorePatterns": [
+    ".next/**",
+    ".vercel/**",
+    "out/**",
+    "build/**",
+    "drizzle/**",
+    "public/**",
+    "next-env.d.ts",
+    "src/app/globals.css",
+    "src/messages/type.ts"
+  ],
+  "rules": {
+    "react/set-state-in-effect": "off",
+    "react/exhaustive-deps": "warn",
+    "react/react-in-jsx-scope": "off",
+    "react/purity": "warn",
+    "eslint/no-control-regex": "off"
+  }
+}
