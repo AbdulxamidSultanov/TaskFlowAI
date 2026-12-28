@@ -160,11 +160,20 @@ export async function getAuthUser(): Promise<AuthUser | null> {
     if (!session) return null;
     const [stored] = await db
         .select({
+            user: users,
+            department: {
+                id: departments.id,
+                name: departments.name,
+                slug: departments.slug,
+                color: departments.color,
+            },
             id: sessions.id,
             expiresAt: sessions.expiresAt,
             lastUsedAt: sessions.lastUsedAt,
         })
         .from(sessions)
+        .innerJoin(users, eq(users.id, sessions.userId))
+        .leftJoin(departments, eq(departments.id, users.departmentId))
         .where(
             and(
                 eq(sessions.tokenHash, tokenHash(token)),
@@ -185,29 +194,10 @@ export async function getAuthUser(): Promise<AuthUser | null> {
                 ),
             );
 
-    const [row] = await db
-        .select({
-            user: users,
-            department: {
-                id: departments.id,
-                name: departments.name,
-                slug: departments.slug,
-                color: departments.color,
-            },
-        })
-        .from(users)
-        .leftJoin(departments, eq(departments.id, users.departmentId))
-        .where(eq(users.id, session.userId))
-        .limit(1);
-
-    if (
-        !row ||
-        !row.user.isActive ||
-        row.user.sessionVersion !== session.version
-    )
+    if (!stored.user.isActive || stored.user.sessionVersion !== session.version)
         return null;
 
-    return publicUser(row.user, row.department ?? null);
+    return publicUser(stored.user, stored.department ?? null);
 }
 
 export async function requireUser(): Promise<AuthUser> {
