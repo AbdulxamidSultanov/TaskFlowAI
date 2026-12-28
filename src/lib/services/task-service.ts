@@ -1,4 +1,7 @@
-import { taskPermissions, requireTaskPermission } from "@/lib/auth/task-rights";
+import {
+    evaluateTaskPermissions,
+    requireTaskPermission,
+} from "@/lib/auth/task-rights";
 import {
     applyTaskWorkflowInTransaction,
     initialReviewer,
@@ -25,7 +28,7 @@ import {
 import {
     requireTaskAccess,
     requireProjectAccess,
-    taskScope,
+    loadAccess,
     assertAssignable,
 } from "@/lib/auth/scope";
 import { taskCreateSchema, taskUpdateSchema } from "@/lib/api/schemas";
@@ -37,6 +40,7 @@ import { db, type DbTransaction } from "@/db";
 import {
     comments,
     taskActivity,
+    taskParticipants,
     taskDependencies,
     timeEntries,
     departments,
@@ -50,7 +54,6 @@ import type { Task } from "@/db/schema";
 import { ApiError } from "@/lib/api/http";
 import { paginationMeta, type Pagination } from "@/lib/api/pagination";
 import type { AuthUser } from "@/lib/auth/session";
-import { getAccessibleWorkspaceIds } from "@/lib/auth/guards";
 
 const assignee = alias(users, "task_assignee");
 const creator = alias(users, "task_creator");
@@ -132,23 +135,22 @@ export type TaskFilters = {
     dueTo?: string;
 };
 
-function baseTaskQuery() {
-    return db
-        .select(taskFields)
-        .from(tasks)
-        .innerJoin(projects, eq(projects.id, tasks.projectId))
-        .innerJoin(departments, eq(departments.id, tasks.departmentId))
-        .leftJoin(assignee, eq(assignee.id, tasks.assigneeId))
-        .leftJoin(creator, eq(creator.id, tasks.creatorId));
+function participantJoin(userId: string) {
+    return and(
+        eq(taskParticipants.taskId, tasks.id),
+        eq(taskParticipants.userId, userId),
+    );
 }
 
-function taskDetailQuery() {
+function taskDetailQuery(userId?: string) {
     return db
         .select({
             ...taskFields,
             ...taskJoins,
+            participantRole: taskParticipants.role,
         })
         .from(tasks)
+        .leftJoin(taskParticipants, userId ? participantJoin(userId) : sql`0`)
         .innerJoin(projects, eq(projects.id, tasks.projectId))
         .innerJoin(departments, eq(departments.id, tasks.departmentId))
         .leftJoin(assignee, eq(assignee.id, tasks.assigneeId))
@@ -222,24 +224,19 @@ export async function listTasks(
     filters: TaskFilters,
     pagination: Pagination,
 ) {
-    const workspaceIds = await getAccessibleWorkspaceIds(user);
-    if (filters.workspaceId && !workspaceIds.includes(filters.workspaceId)) {
-        throw new ApiError(403, "Workspace access denied", "FORBIDDEN");
-    }
-
+    const access = await loadAccess(user, filters.workspaceId);
     const conditions = [
-        await taskScope(user, filters.workspaceId, filters.archived === true),
+        access.taskFilter(filters.archived === true),
         ...buildTaskWhere(user, filters),
     ];
     if (filters.archived) conditions.push(sql`${tasks.archivedAt} IS NOT NULL`);
-    if (!filters.workspaceId) {
-        conditions.push(inArray(tasks.workspaceId, workspaceIds));
-    }
-
     const where = conditions.length ? and(...conditions) : undefined;
 
     const [rows, totalRows] = await Promise.all([
-        baseTaskQuery()
+        db
+            .select({ ...taskFields, participantRole: taskParticipants.role })
+            .from(tasks)
+            .leftJoin(taskParticipants, participantJoin(user.id))
             .where(where)
             .orderBy(asc(tasks.dueDate), desc(tasks.createdAt))
             .limit(pagination.limit)
@@ -272,24 +269,42 @@ export async function listTasks(
     }
 
     return {
-        items: await Promise.all(
-            rows.map(async (row) => ({
-                ...row,
-                tags: tagsByTask.get(row.id) ?? [],
-                permissions: await taskPermissions(user, row),
-            })),
-        ),
+        items: rows.map(({ participantRole, ...row }) => ({
+            ...row,
+            tags: tagsByTask.get(row.id) ?? [],
+            permissions: evaluateTaskPermissions(
+                user,
+                row,
+                access.membership(row.workspaceId),
+                participantRole,
+            ),
+        })),
         pagination: paginationMeta(totalRows[0]?.value ?? 0, pagination),
     };
 }
 
 export async function getTaskDetail(id: string, user?: AuthUser) {
-    const [task] = await taskDetailQuery().where(eq(tasks.id, id)).limit(1);
-
-    if (!task) return null;
-    if (user) await requireTaskAccess(user, id);
-
-    const [taskTagRows, commentRows] = await Promise.all([
+    const access = user ? await loadAccess(user) : undefined;
+    const [row] = await taskDetailQuery(user?.id)
+        .where(and(eq(tasks.id, id), access?.taskFilter(true)))
+        .limit(1);
+    if (!row) return null;
+    const { participantRole, ...task } = row;
+    const person = (userId: string | null) =>
+        userId
+            ? db
+                  .select({ id: users.id, name: users.name })
+                  .from(users)
+                  .where(eq(users.id, userId))
+            : [];
+    const [
+        taskTagRows,
+        commentRows,
+        [helper],
+        [blockedBy],
+        [subtasks],
+        actionRequests,
+    ] = await Promise.all([
         db
             .select({
                 id: tags.id,
@@ -314,35 +329,28 @@ export async function getTaskDetail(id: string, user?: AuthUser) {
             .innerJoin(users, eq(users.id, comments.authorId))
             .where(eq(comments.taskId, id))
             .orderBy(asc(comments.createdAt)),
+        person(task.helperId),
+        person(task.blockedById),
+        db
+            .select({ value: count() })
+            .from(tasks)
+            .where(and(eq(tasks.parentTaskId, id), access?.taskFilter())),
+        user ? openTaskRequests(user.id, task.workspaceId, id) : [],
     ]);
-
-    const [helper] = task.helperId
-        ? await db
-              .select({ id: users.id, name: users.name })
-              .from(users)
-              .where(eq(users.id, task.helperId))
-        : [];
-    const [blockedBy] = task.blockedById
-        ? await db
-              .select({ id: users.id, name: users.name })
-              .from(users)
-              .where(eq(users.id, task.blockedById))
-        : [];
-    const [subtasks] = await db
-        .select({ value: count() })
-        .from(tasks)
-        .where(
-            and(
-                eq(tasks.parentTaskId, id),
-                user ? await taskScope(user) : undefined,
-            ),
-        );
     return {
         ...task,
         helper: helper ?? null,
         blockedBy: blockedBy ?? null,
-        permissions: user ? await taskPermissions(user, task) : undefined,
-        actionRequests: user ? await openTaskRequests(user.id, task.workspaceId, id) : [],
+        permissions:
+            user && access
+                ? evaluateTaskPermissions(
+                      user,
+                      task,
+                      access.membership(task.workspaceId),
+                      participantRole,
+                  )
+                : undefined,
+        actionRequests,
         subtaskCount: subtasks.value,
         tags: taskTagRows,
         comments: commentRows,
@@ -513,7 +521,9 @@ export async function updateTask(
     taskId: string,
     raw: z.infer<typeof taskUpdateSchema>,
 ) {
-    await db.transaction((tx) => updateTaskInTransaction(tx, user, taskId, raw));
+    await db.transaction((tx) =>
+        updateTaskInTransaction(tx, user, taskId, raw),
+    );
     return getTaskDetail(taskId, user);
 }
 
@@ -581,8 +591,7 @@ export async function updateTaskInTransaction(
         const action =
             input.status === "cancelled"
                 ? "cancel"
-                : current.status === "blocked" &&
-                    input.status === "in_progress"
+                : current.status === "blocked" && input.status === "in_progress"
                   ? "unblock"
                   : input.status === "under_review" ||
                       input.status === "completed"
@@ -653,12 +662,7 @@ export async function updateTaskInTransaction(
     if (input.projectId)
         await requireProjectAccess(user, input.projectId, true, tx);
     if (input.assigneeId)
-        await assertAssignable(
-            user,
-            current.workspaceId,
-            input.assigneeId,
-            tx,
-        );
+        await assertAssignable(user, current.workspaceId, input.assigneeId, tx);
     if (input.parentTaskId)
         await requireTaskAccess(user, input.parentTaskId, false, tx);
     const { project, tagIds } = await validateRelations(
