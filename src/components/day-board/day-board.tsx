@@ -28,7 +28,7 @@ export function DayBoard({ supervisor = false }: { supervisor?: boolean }) {
             fromDay: from || undefined,
             toDay: to || undefined,
         },
-        { pollingInterval: 60000, refetchOnFocus: true },
+        { pollingInterval: 60000, skipPollingIfUnfocused: true, refetchOnFocus: true },
     );
     const { data: members } = useGetWorkspaceMembersQuery(
         { workspaceId: workspace.id },
