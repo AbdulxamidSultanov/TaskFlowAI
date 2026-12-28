@@ -143,6 +143,7 @@
         "urgent": "Срочно"
     },
     "dashboard": {
+        "greetingNight": "Доброй ночи, {name} 👋",
         "greetingMorning": "Доброе утро, {name} 👋",
         "greetingAfternoon": "Добрый день, {name} 👋",
         "greetingEvening": "Добрый вечер, {name} 👋",

@@ -143,6 +143,7 @@
         "urgent": "Urgent"
     },
     "dashboard": {
+        "greetingNight": "Good night, {name} 👋",
         "greetingMorning": "Good morning, {name} 👋",
         "greetingAfternoon": "Good afternoon, {name} 👋",
         "greetingEvening": "Good evening, {name} 👋",

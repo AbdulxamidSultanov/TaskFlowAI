@@ -143,6 +143,7 @@
         "urgent": "Shoshilinch"
     },
     "dashboard": {
+        "greetingNight": "Xayrli tun, {name} 👋",
         "greetingMorning": "Xayrli tong, {name} 👋",
         "greetingAfternoon": "Xayrli kun, {name} 👋",
         "greetingEvening": "Xayrli kech, {name} 👋",

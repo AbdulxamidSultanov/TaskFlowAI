@@ -63,20 +63,34 @@ export default function DashboardPage() {
     const toast = useToast();
     const { user, workspace, canEdit } = useWorkspace();
 
-    const [greetingKey, setGreetingKey] = useState<
-        "greetingMorning" | "greetingAfternoon" | "greetingEvening"
-    >("greetingMorning");
-
+    const [now, setNow] = useState(() => new Date());
     useEffect(() => {
-        const hour = new Date().getHours();
-        setGreetingKey(
-            hour < 12
-                ? "greetingMorning"
-                : hour < 18
-                  ? "greetingAfternoon"
-                  : "greetingEvening",
-        );
+        let timer: number;
+        function refreshClock() {
+            window.clearTimeout(timer);
+            const current = new Date();
+            setNow(current);
+            const nextHour = new Date(current);
+            nextHour.setMinutes(60, 0, 0);
+            timer = window.setTimeout(refreshClock, nextHour.getTime() - current.getTime());
+        }
+        refreshClock();
+        document.addEventListener("visibilitychange", refreshClock);
+        return () => {
+            window.clearTimeout(timer);
+            document.removeEventListener("visibilitychange", refreshClock);
+        };
     }, []);
+
+    const hour = now.getHours();
+    const greetingKey =
+        hour < 6
+            ? "greetingNight"
+            : hour < 12
+              ? "greetingMorning"
+              : hour < 18
+                ? "greetingAfternoon"
+                : "greetingEvening";
 
     const { data: analytics, isLoading: analyticsLoading } =
         useGetAnalyticsOverviewQuery({ workspaceId: workspace.id });
@@ -93,7 +107,6 @@ export default function DashboardPage() {
         workspaceId: workspace.id,
         pageSize: 100,
     });
-    const now = useMemo(() => new Date(), []);
     const { data: events } = useGetCalendarEventsQuery({
         workspaceId: workspace.id,
         from: startOfMonth(now).toISOString(),
@@ -107,7 +120,7 @@ export default function DashboardPage() {
             ?.count ?? 0;
 
     const todayEvents = useMemo(() => {
-        const today = new Date();
+        const today = now;
         return (events ?? [])
             .filter((event) => {
                 const start = new Date(event.startAt);
@@ -118,7 +131,7 @@ export default function DashboardPage() {
                 );
             })
             .slice(0, 5);
-    }, [events]);
+    }, [events, now]);
 
     const memberById = useMemo(() => {
         const map = new Map<
