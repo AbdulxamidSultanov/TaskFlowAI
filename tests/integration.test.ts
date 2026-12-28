@@ -1451,3 +1451,37 @@ test("workspace removal revokes task grants and closes the member's active work"
     const [stopped] = await db.select().from(timeEntries).where(eq(timeEntries.id, running.id));
     assert.ok(stopped.endAt && stopped.endAt > stopped.startAt);
 });
+
+test("task list batches access checks and preserves per-task permissions", async (t) => {
+    const { taskPermissions } = await import("../src/lib/auth/task-rights");
+    const { client } = database;
+    const spy = t.mock.method(client, "execute");
+    const list = async (limit: number) => {
+        spy.mock.resetCalls();
+        const page = await taskService.listTasks(manager, { workspaceId }, {
+            page: 1, pageSize: limit, limit, offset: 0,
+        });
+        return { page, calls: spy.mock.callCount() };
+    };
+    const one = await list(1);
+    const many = await list(100);
+    assert.ok(many.page.items.length > 1);
+    assert.equal(one.calls, many.calls);
+    assert.ok(one.calls > 0 && one.calls <= 5);
+    for (const task of many.page.items) {
+        assert.deepEqual(task.permissions, await taskPermissions(manager, task));
+        assert.ok(!("participantRole" in task));
+    }
+});
+
+test("bootstrap respects membership and detail reads enforce visibility", async () => {
+    const { bootstrap } = await import("../src/lib/services/bootstrap");
+    const initial = await bootstrap(employee);
+    assert.equal(initial.settings.userId, employee.id);
+    assert.ok(initial.memberships.some((m) => m.workspace.id === workspaceId));
+    const active = initial.workspaces.find((w) => w.id === workspaceId);
+    const tasks = await taskService.listTasks(employee, { workspaceId }, pagination);
+    assert.equal(active?.taskCount, tasks.pagination.total);
+    assert.equal(await taskService.getTaskDetail("task-design-1", employee), null);
+    await assert.rejects(scope.loadAccess(employee, "unknown-workspace"), { code: "FORBIDDEN" });
+});
