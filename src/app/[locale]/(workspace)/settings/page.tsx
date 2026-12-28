@@ -706,14 +706,17 @@ function SettingsContent() {
                                     void selectModel(event.target.value)
                                 }
                             >
+                                <option value="gemini-3.5-flash-lite">
+                                    Google Gemini 3.5 Flash Lite (Free)
+                                </option>
+                                <option value="gemini-3.1-flash-lite">
+                                    Google Gemini 3.1 Flash Lite (Free)
+                                </option>
+                                <option value="gemini-3.5-flash">
+                                    Google Gemini 3.5 Flash (Free)
+                                </option>
                                 <option value="taskflow-rules-v1">
-                                    TaskFlow Rules v1
-                                </option>
-                                <option value="taskflow-pro">
-                                    TaskFlow Pro
-                                </option>
-                                <option value="taskflow-experimental">
-                                    TaskFlow Experimental
+                                    TaskFlow Rules v1 (Offline)
                                 </option>
                             </Select>
                         </Card>

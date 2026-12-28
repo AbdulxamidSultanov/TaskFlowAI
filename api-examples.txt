@@ -38,7 +38,7 @@ Cookie-сессия хранится в HttpOnly cookie `taskflow_session`.
 
 Сотрудники отделов:
   любой seeded email + Password123!
-  например: aziz.karimov@taskflow.ai
+  например: timur.aliev@mayak.example
 
 
 1. HEALTH

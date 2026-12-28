@@ -4,7 +4,7 @@ async function main() {
     const { deliverReminders } = await import(
         "../src/lib/services/notifications"
     );
-    const { client } = await import("../src/db");
+    const { client, withDbRetry } = await import("../src/db");
     let stopped = false;
     const controller = new AbortController();
     for (const signal of ["SIGINT", "SIGTERM"] as const)
@@ -15,7 +15,10 @@ async function main() {
     const { setTimeout } = await import("node:timers/promises");
     do {
         try {
-            console.log(new Date().toISOString(), await deliverReminders());
+            console.log(
+                new Date().toISOString(),
+                await withDbRetry(() => deliverReminders(), "deliverReminders"),
+            );
         } catch (error) {
             console.error("Reminder delivery failed", error);
             if (process.argv.includes("--once")) throw error;

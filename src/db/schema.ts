@@ -509,7 +509,9 @@ export const aiTaskDrafts = sqliteTable(
         })
             .notNull()
             .default("create_task"),
-        targetTaskId: text("target_task_id").references(() => tasks.id),
+        targetTaskId: text("target_task_id").references(() => tasks.id, {
+            onDelete: "set null",
+        }),
         suggestedStatus: text("suggested_status", {
             enum: [
                 "todo",

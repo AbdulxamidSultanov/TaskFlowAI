@@ -58,6 +58,41 @@ after(() => {
 });
 const pagination = { page: 1, pageSize: 100, limit: 100, offset: 0 };
 
+test("ownership transfer preserves the sole owner, including on self-transfer", async () => {
+    const { transferOwnership } = await import("../src/lib/services/organization");
+    const { db } = database;
+    const { workspaces, workspaceMembers } = schema;
+    const [workspace] = await db.insert(workspaces).values({
+        name: "Ownership test",
+        slug: "ownership-test",
+        ownerId: admin.id,
+    }).returning();
+    await db.insert(workspaceMembers).values([
+        { workspaceId: workspace.id, userId: admin.id, role: "owner" },
+        { workspaceId: workspace.id, userId: manager.id },
+        { workspaceId: workspace.id, userId: employee.id },
+    ]);
+
+    await transferOwnership(admin, workspace.id, admin.id);
+    const listOwners = () => db.select().from(workspaceMembers).where(and(
+        eq(workspaceMembers.workspaceId, workspace.id),
+        eq(workspaceMembers.role, "owner"),
+    ));
+    const [self] = await listOwners();
+    assert.equal(self?.userId, admin.id);
+    assert.equal(self?.managerUserId, null);
+
+    await transferOwnership(admin, workspace.id, manager.id);
+    await assert.rejects(
+        transferOwnership(admin, workspace.id, employee.id),
+        { code: "FORBIDDEN" },
+    );
+    const owners = await listOwners();
+    assert.equal(owners.length, 1);
+    const [updated] = await db.select().from(workspaces).where(eq(workspaces.id, workspace.id));
+    assert.equal(updated.ownerId, owners[0].userId);
+});
+
 async function countTasks() {
     return Number(
         (await database.client.execute("select count(*) n from tasks")).rows[0]
@@ -1069,41 +1104,6 @@ test("changing the deadline replaces pending reminders; cancelled tasks stop the
         employee.id,
     );
     assert.equal((await pending()).length, 0);
-});
-
-test("ownership transfer preserves the sole owner, including on self-transfer", async () => {
-    const { transferOwnership } = await import("../src/lib/services/organization");
-    const { db } = database;
-    const { workspaces, workspaceMembers } = schema;
-    const [workspace] = await db.insert(workspaces).values({
-        name: "Ownership test",
-        slug: "ownership-test",
-        ownerId: admin.id,
-    }).returning();
-    await db.insert(workspaceMembers).values([
-        { workspaceId: workspace.id, userId: admin.id, role: "owner" },
-        { workspaceId: workspace.id, userId: manager.id },
-        { workspaceId: workspace.id, userId: employee.id },
-    ]);
-
-    await transferOwnership(admin, workspace.id, admin.id);
-    const listOwners = () => db.select().from(workspaceMembers).where(and(
-        eq(workspaceMembers.workspaceId, workspace.id),
-        eq(workspaceMembers.role, "owner"),
-    ));
-    const [self] = await listOwners();
-    assert.equal(self?.userId, admin.id);
-    assert.equal(self?.managerUserId, null);
-
-    await transferOwnership(admin, workspace.id, manager.id);
-    await assert.rejects(
-        transferOwnership(admin, workspace.id, employee.id),
-        { code: "FORBIDDEN" },
-    );
-    const owners = await listOwners();
-    assert.equal(owners.length, 1);
-    const [updated] = await db.select().from(workspaces).where(eq(workspaces.id, workspace.id));
-    assert.equal(updated.ownerId, owners[0].userId);
 });
 
 test("AI status draft applies through updateTask and is idempotent", async () => {

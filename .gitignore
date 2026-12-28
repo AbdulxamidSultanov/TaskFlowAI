@@ -37,6 +37,9 @@ yarn-error.log*
 # local database
 /.data/
 
+# Local repository synchronization checkout
+/.git-sync-taskflowai/
+
 # vercel
 .vercel
 
