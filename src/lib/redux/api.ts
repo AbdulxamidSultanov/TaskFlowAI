@@ -65,9 +65,8 @@ export const taskflowApi = createApi({
         "AiTaskDraft",
         "Settings",
     ],
-    // Kept until the tab closes: RTK Query cache is also persisted in
-    // sessionStorage by the store, so unused entries should not disappear early.
-    keepUnusedDataFor: 60 * 60 * 24,
+    // API responses are in-memory only. Keep recently visited screens warm.
+    keepUnusedDataFor: 300,
     refetchOnReconnect: true,
     refetchOnFocus: false,
     endpoints: (builder) => ({
@@ -132,6 +131,15 @@ export const taskflowApi = createApi({
                 }
             },
         }),
+        getBootstrap: builder.query<
+            types.MeResponse & {workspaces: types.WorkspaceListItem[]}, void
+        >({
+            query: () => "/bootstrap",
+            transformResponse: (response) =>
+                unwrap<types.MeResponse & {workspaces: types.WorkspaceListItem[]}>(response),
+            providesTags: ["Me", "Workspace"],
+        }),
+
         getMe: builder.query<types.MeResponse, void>({
             query: () => "/auth/me",
             transformResponse: (response) =>
@@ -370,6 +378,15 @@ export const taskflowApi = createApi({
             invalidatesTags: ["Project", "Task", "Workspace", "Analytics"],
         }),
 
+        getTaskOptions: builder.query<
+            Pick<types.Task, "id" | "title" | "status">[], {workspaceId: string}
+        >({
+            query: ({workspaceId}) => `/tasks/options${toQueryString({workspaceId})}`,
+            transformResponse: (response) =>
+                unwrap<Pick<types.Task, "id" | "title" | "status">[]>(response),
+            providesTags: ["Task"],
+        }),
+
         getTasks: builder.query<
             types.Paginated<types.TaskListItem>,
             types.TaskListArgs | void
@@ -383,7 +400,9 @@ export const taskflowApi = createApi({
             query: ({id}) => entityPath("/tasks", id),
             transformResponse: (response) =>
                 unwrap<types.TaskDetail>(response),
-            providesTags: ["Task", "Comment"],
+            providesTags: (_result, _error, {id}) => [
+                {type: "Task", id}, {type: "Comment", id},
+            ],
         }),
         createTask: builder.mutation<types.TaskDetail, types.TaskCreateInput>({
             query: (data) => ({
@@ -412,13 +431,15 @@ export const taskflowApi = createApi({
             }),
             transformResponse: (response) =>
                 unwrap<types.TaskDetail>(response),
-            invalidatesTags: [
-                "Task",
-                "Project",
-                "Workspace",
-                "Analytics",
-                "Notification",
-            ],
+            invalidatesTags: (_result, error, {data}) => {
+                if (error) return [];
+                // Text edits do not change project or workspace counters.
+                const textOnly = Object.keys(data).every(
+                    (key) => key === "title" || key === "description",
+                );
+                return textOnly ? ["Task"] :
+                    ["Task", "Project", "Workspace", "Analytics", "Notification"];
+            },
         }),
         deleteTask: builder.mutation<void, types.IdArg>({
             query: ({id}) => ({
@@ -440,7 +461,7 @@ export const taskflowApi = createApi({
                 `${entityPath("/tasks", taskId)}/comments`,
             transformResponse: (response) =>
                 unwrap<types.TaskComment[]>(response),
-            providesTags: ["Comment"],
+            providesTags: (_result, _error, {taskId}) => [{type: "Comment", id: taskId}],
         }),
         addTaskComment: builder.mutation<
             types.Comment,
@@ -453,7 +474,7 @@ export const taskflowApi = createApi({
             }),
             transformResponse: (response) =>
                 unwrap<types.Comment>(response),
-            invalidatesTags: ["Comment", "Task"],
+            invalidatesTags: (_result, _error, {taskId}) => [{type: "Comment", id: taskId}],
         }),
 
         getCalendarEvents: builder.query<
@@ -504,6 +525,12 @@ export const taskflowApi = createApi({
                 method: "DELETE",
             }),
             invalidatesTags: ["CalendarEvent", "Task", "Analytics"],
+        }),
+
+        getUnreadCount: builder.query<number, void>({
+            query: () => "/notifications?countOnly=true",
+            transformResponse: (response) => unwrap<{unread: number}>(response).unread,
+            providesTags: ["Notification"],
         }),
 
         getNotifications: builder.query<
@@ -755,6 +782,7 @@ export const {
     useRegisterMutation,
     useLoginMutation,
     useLogoutMutation,
+    useGetBootstrapQuery,
     useGetMeQuery,
     useGetDepartmentsQuery,
     useGetDepartmentQuery,
@@ -780,6 +808,7 @@ export const {
     useCreateProjectMutation,
     useUpdateProjectMutation,
     useDeleteProjectMutation,
+    useGetTaskOptionsQuery,
     useGetTasksQuery,
     useGetTaskQuery,
     useCreateTaskMutation,
@@ -792,6 +821,7 @@ export const {
     useCreateCalendarEventMutation,
     useUpdateCalendarEventMutation,
     useDeleteCalendarEventMutation,
+    useGetUnreadCountQuery,
     useGetNotificationsQuery,
     useCreateNotificationMutation,
     useMarkNotificationReadMutation,
