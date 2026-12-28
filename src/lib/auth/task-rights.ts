@@ -1,9 +1,8 @@
 import { and, eq } from "drizzle-orm";
 import { db, type DbReader } from "@/db";
-import { taskParticipants, workspaceMembers, type Task } from "@/db/schema";
+import { taskParticipants, type Task } from "@/db/schema";
 import { ApiError } from "@/lib/api/http";
-import { requireWorkspaceMember } from "./guards";
-import { requireTaskAccess, workspaceScope } from "./scope";
+import { requireTaskAccess, loadAccess, type WorkspaceAccess } from "./scope";
 import type { AuthUser } from "./session";
 export type TaskPermissions = {
     view: boolean;
@@ -26,33 +25,9 @@ export async function taskPermissions(
     task: Task,
     store: DbReader = db,
 ): Promise<TaskPermissions> {
-    const membership = await requireWorkspaceMember(
-        user,
-        task.workspaceId,
-        ["owner", "admin", "member", "viewer"],
-        store,
-    );
-    const [own] = await store
-        .select()
-        .from(workspaceMembers)
-        .where(
-            and(
-                eq(workspaceMembers.workspaceId, task.workspaceId),
-                eq(workspaceMembers.userId, user.id),
-            ),
-        );
-    const scope = await workspaceScope(user, task.workspaceId, store);
-    const admin = membership.role === "owner" || membership.role === "admin";
-    const supervisor =
-        own?.accessScope === "team" &&
-        ((task.assigneeId === user.id && task.creatorId === user.id) ||
-            (task.assigneeId !== user.id &&
-                task.assigneeId !== null &&
-                scope !== null &&
-                scope.includes(task.assigneeId)));
-    const manager = membership.role !== "viewer" && (admin || supervisor);
+    const access = await loadAccess(user, task.workspaceId, store);
     const [participant] = await store
-        .select()
+        .select({ role: taskParticipants.role })
         .from(taskParticipants)
         .where(
             and(
@@ -60,10 +35,36 @@ export async function taskPermissions(
                 eq(taskParticipants.userId, user.id),
             ),
         );
+    return evaluateTaskPermissions(
+        user,
+        task,
+        access.membership(task.workspaceId),
+        participant?.role,
+    );
+}
+
+// Only call for a task returned by the server's visibility filter.
+export function evaluateTaskPermissions(
+    user: AuthUser,
+    task: Task,
+    membership: WorkspaceAccess,
+    participantRole:
+        typeof taskParticipants.$inferSelect.role | null | undefined,
+): TaskPermissions {
+    const { scope } = membership;
+    const admin = membership.role === "owner" || membership.role === "admin";
+    const supervisor =
+        membership.accessScope === "team" &&
+        ((task.assigneeId === user.id && task.creatorId === user.id) ||
+            (task.assigneeId !== user.id &&
+                task.assigneeId !== null &&
+                scope !== null &&
+                scope.includes(task.assigneeId)));
+    const manager = membership.role !== "viewer" && (admin || supervisor);
     const worker = membership.role !== "viewer" && task.assigneeId === user.id;
     const contribute =
         membership.role !== "viewer" &&
-        (manager || worker || participant?.role === "contributor");
+        (manager || worker || participantRole === "contributor");
     return {
         view: true,
         edit: manager || worker,

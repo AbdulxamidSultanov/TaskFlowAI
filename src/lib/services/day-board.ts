@@ -1,15 +1,17 @@
-import { defaultSupervisor, openTaskRequests } from "./task-workflow";
-import { and, asc, eq, gte, inArray, lt, ne } from "drizzle-orm";
+import { openTaskRequests } from "./task-workflow";
+import { and, asc, eq, gte, inArray, lt, ne, or, isNotNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import {
     taskParticipants,
     tasks,
     users,
+    workspaceMembers,
+    workspaces,
 } from "@/db/schema";
-import { taskScope, workspaceScope } from "@/lib/auth/scope";
-import { requireWorkspaceSupervisor } from "@/lib/auth/guards";
-import { taskPermissions } from "@/lib/auth/task-rights";
+import { loadAccess } from "@/lib/auth/scope";
+import { ApiError } from "@/lib/api/http";
+import { evaluateTaskPermissions } from "@/lib/auth/task-rights";
 import type { AuthUser } from "@/lib/auth/session";
 import { userDayBounds, dateAtHour } from "@/lib/time-zone";
 export const boardQuery = z.object({
@@ -33,16 +35,29 @@ export async function getDayBoard(
     supervisor = false,
     now = new Date(),
 ) {
-    if (supervisor) await requireWorkspaceSupervisor(user, query.workspaceId);
+    const access = await loadAccess(user, query.workspaceId);
+    const membership = access.membership(query.workspaceId);
+    if (
+        supervisor &&
+        (membership.role === "viewer" ||
+            (membership.role === "member" && membership.accessScope !== "team"))
+    )
+        throw new ApiError(403, "Supervisor access required", "FORBIDDEN");
     const { day, start, end } = userDayBounds(now, user.timezone);
     const requests = await openTaskRequests(user.id, query.workspaceId);
     const conditions = [
-        await taskScope(user, query.workspaceId, false, !supervisor),
+        access.taskFilter(false, !supervisor),
         ne(tasks.status, "completed"),
         ne(tasks.status, "cancelled"),
     ];
     if (supervisor) {
-        const scope = await workspaceScope(user, query.workspaceId);
+        conditions.push(
+            or(
+                lt(tasks.dueDate, now),
+                inArray(tasks.status, ["blocked", "under_review"]),
+            )!,
+        );
+        const { scope } = membership;
         if (scope !== null)
             conditions.push(
                 inArray(
@@ -50,6 +65,31 @@ export async function getDayBoard(
                     scope.filter((id) => id !== user.id),
                 ),
             );
+    } else {
+        // Keep explicit actions, implicit reviews and unblocks even without a date.
+        conditions.push(
+            or(
+                and(
+                    or(
+                        eq(tasks.assigneeId, user.id),
+                        isNotNull(taskParticipants.taskId),
+                    ),
+                    or(
+                        lt(tasks.dueDate, now),
+                        and(gte(tasks.dueDate, start), lt(tasks.dueDate, end)),
+                        and(
+                            gte(tasks.startDate, start),
+                            lt(tasks.startDate, end),
+                        ),
+                    ),
+                ),
+                inArray(tasks.status, ["under_review", "blocked"]),
+                inArray(
+                    tasks.id,
+                    requests.map((r) => r.taskId),
+                ),
+            )!,
+        );
     }
     if (query.assigneeId)
         conditions.push(eq(tasks.assigneeId, query.assigneeId));
@@ -80,29 +120,52 @@ export async function getDayBoard(
     if (query.from) conditions.push(gte(tasks.dueDate, new Date(query.from)));
     if (query.to) conditions.push(lt(tasks.dueDate, new Date(query.to)));
     const rows = await db
-        .select({ task: tasks, assigneeName: users.name })
+        .select({
+            task: tasks,
+            assigneeName: users.name,
+            participantRole: taskParticipants.role,
+            managerId: workspaceMembers.managerUserId,
+            ownerId: workspaces.ownerId,
+        })
         .from(tasks)
+        .innerJoin(workspaces, eq(workspaces.id, tasks.workspaceId))
+        .leftJoin(
+            workspaceMembers,
+            and(
+                eq(workspaceMembers.workspaceId, tasks.workspaceId),
+                eq(workspaceMembers.userId, tasks.assigneeId),
+            ),
+        )
+        .leftJoin(
+            taskParticipants,
+            and(
+                eq(taskParticipants.taskId, tasks.id),
+                eq(taskParticipants.userId, user.id),
+            ),
+        )
         .leftJoin(users, eq(users.id, tasks.assigneeId))
         .where(and(...conditions))
         .orderBy(asc(tasks.dueDate));
-    const memberships = supervisor
-        ? []
-        : await db
-              .select({ id: taskParticipants.taskId })
-              .from(taskParticipants)
-              .where(eq(taskParticipants.userId, user.id));
-    const participated = new Set(memberships.map((row) => row.id));
-    const cards = await Promise.all(
-        rows.map(async ({ task, assigneeName }) => {
-            const permissions = await taskPermissions(user, task);
-            const actions = requests.filter(
-                (r) =>
-                    r.taskId === task.id &&
-                    (r.kind === "review"
-                        ? permissions.review
-                        : r.kind === "unblock"
-                          ? permissions.unblock
-                          : permissions.comment),
+    const actionsByTask = new Map<string, typeof requests>();
+    for (const request of requests) {
+        const list = actionsByTask.get(request.taskId) ?? [];
+        list.push(request);
+        actionsByTask.set(request.taskId, list);
+    }
+    const cards = rows.map(
+        ({ task, assigneeName, participantRole, managerId, ownerId }) => {
+            const permissions = evaluateTaskPermissions(
+                user,
+                task,
+                membership,
+                participantRole,
+            );
+            const actions = (actionsByTask.get(task.id) ?? []).filter((r) =>
+                r.kind === "review"
+                    ? permissions.review
+                    : r.kind === "unblock"
+                      ? permissions.unblock
+                      : permissions.comment,
             );
             if (
                 task.status === "under_review" &&
@@ -124,11 +187,7 @@ export async function getDayBoard(
                 task.status === "blocked" &&
                 permissions.unblock &&
                 !actions.some((a) => a.kind === "unblock") &&
-                (task.helperId ??
-                    (await defaultSupervisor(
-                        task.workspaceId,
-                        task.assigneeId,
-                    ))) === user.id
+                (task.helperId ?? managerId ?? ownerId) === user.id
             )
                 actions.push({
                     id: `unblock:${task.id}`,
@@ -147,9 +206,10 @@ export async function getDayBoard(
                 permissions,
                 actions,
                 personal:
-                    task.assigneeId === user.id || participated.has(task.id),
+                    task.assigneeId === user.id ||
+                    (!supervisor && participantRole !== null),
             };
-        }),
+        },
     );
     if (supervisor) {
         const groups = {

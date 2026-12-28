@@ -1,10 +1,9 @@
 import {
-    projectScope,
-    taskScope,
+    loadAccess,
     assertAssignable,
     departmentScope,
 } from "@/lib/auth/scope";
-import { and, asc, count, eq, inArray, like, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, like, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 
 import { db } from "@/db";
@@ -19,10 +18,7 @@ import {
 } from "@/lib/api/http";
 import { getPagination, paginationMeta } from "@/lib/api/pagination";
 import { projectCreateSchema, projectListQuerySchema } from "@/lib/api/schemas";
-import {
-    getAccessibleWorkspaceIds,
-    requireWorkspaceSupervisor,
-} from "@/lib/auth/guards";
+import { requireWorkspaceSupervisor } from "@/lib/auth/guards";
 import { requireUser } from "@/lib/auth/session";
 
 const owner = alias(users, "project_owner");
@@ -33,20 +29,10 @@ export async function GET(request: Request) {
         const url = new URL(request.url);
         const query = await parseQuery(url, projectListQuerySchema);
         const pagination = getPagination(url);
-        const workspaceIds = await getAccessibleWorkspaceIds(user);
-
-        if (query.workspaceId && !workspaceIds.includes(query.workspaceId)) {
-            throw new ApiError(403, "Workspace access denied", "FORBIDDEN");
-        }
-
+        const access = await loadAccess(user, query.workspaceId);
         const conditions: Array<import("drizzle-orm").SQL | undefined> = [
-            await projectScope(user, query.workspaceId),
+            access.projectFilter(),
         ];
-        if (query.workspaceId) {
-            conditions.push(eq(projects.workspaceId, query.workspaceId));
-        } else {
-            conditions.push(inArray(projects.workspaceId, workspaceIds));
-        }
         if (query.departmentId) {
             conditions.push(eq(projects.departmentId, query.departmentId));
         }
@@ -91,7 +77,7 @@ export async function GET(request: Request) {
                         email: owner.email,
                         avatarUrl: owner.avatarUrl,
                     },
-                    taskCount: sql<number>`(select count(*) from tasks where tasks.project_id = ${projects.id} and ${await taskScope(user)})`,
+                    taskCount: sql<number>`(select count(*) from tasks where tasks.project_id = ${projects.id} and ${access.taskFilter()})`,
                 })
                 .from(projects)
                 .innerJoin(

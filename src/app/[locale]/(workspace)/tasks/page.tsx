@@ -16,7 +16,7 @@ import {
 import { useSearchParams } from "next/navigation";
 import {
     Suspense,
-    useDeferredValue,
+    useRef,
     useEffect,
     useMemo,
     useState,
@@ -32,9 +32,11 @@ import { SegmentedControl } from "@/components/ui/tabs";
 import { useToast } from "@/components/ui/toast";
 import { TaskDetailDialog } from "@/components/tasks/task-detail-dialog";
 import { TaskFormDialog } from "@/components/tasks/task-form-dialog";
+import { useAppDispatch } from "@/lib/redux/hooks";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
 import { taskPriorities, taskStatuses } from "@/lib/domain";
 import {
+    taskflowApi,
     useGetProjectsQuery,
     useGetTasksQuery,
     useGetWorkspaceMembersQuery,
@@ -66,13 +68,23 @@ function TasksPageContent() {
 
     const [view, setView] = useState<ViewMode>("list");
     const [search, setSearch] = useState(searchParams.get("search") ?? "");
-    const deferredSearch = useDeferredValue(search);
+    const [page, setPage] = useState(1);
+    const [debouncedSearch, setDebouncedSearch] = useState(search);
+    const dispatch = useAppDispatch();
+    const pendingMoves = useRef(new Set<string>());
+    useEffect(() => {
+        if (search === debouncedSearch) return;
+        const timer = setTimeout(() => {
+            setDebouncedSearch(search);
+            setPage(1);
+        }, 300);
+        return () => clearTimeout(timer);
+    }, [search, debouncedSearch]);
     const [status, setStatus] = useState<string>("");
     const [priority, setPriority] = useState<string>("");
     const [due, setDue] = useState<string>("");
     const [assignee, setAssignee] = useState<string>("");
     const [projectId, setProjectId] = useState<string>("");
-    const [page, setPage] = useState(1);
     const [archived, setArchived] = useState(false);
 
     const [detailId, setDetailId] = useState<string | null>(
@@ -93,7 +105,7 @@ function TasksPageContent() {
         () => ({
             workspaceId: workspace.id,
             archived,
-            search: deferredSearch.trim() || undefined,
+            search: debouncedSearch.trim() || undefined,
             status: (status || undefined) as TaskListArgs["status"],
             priority: (priority || undefined) as TaskListArgs["priority"],
             due: (due || undefined) as TaskListArgs["due"],
@@ -105,7 +117,7 @@ function TasksPageContent() {
         [
             workspace.id,
             archived,
-            deferredSearch,
+            debouncedSearch,
             status,
             priority,
             due,
@@ -116,7 +128,11 @@ function TasksPageContent() {
         ],
     );
 
-    const { data, isLoading, isFetching } = useGetTasksQuery(queryArgs);
+    const { data: cached, isLoading, isFetching } = useGetTasksQuery(queryArgs);
+    // During a filter change RTK can retain the previous result, even across workspaces.
+    const data = cached?.items.some((item) => item.workspaceId !== workspace.id)
+        ? undefined
+        : cached;
     const [updateTask] = useUpdateTaskMutation();
 
     const projects = useMemo(() => projectsData?.items ?? [], [projectsData]);
@@ -157,7 +173,7 @@ function TasksPageContent() {
 
     useEffect(() => {
         setPage(1);
-    }, [deferredSearch, status, priority, due, assignee, projectId]);
+    }, [status, priority, due, assignee, projectId]);
 
     const clearFilters = () => {
         setSearch("");
@@ -199,7 +215,12 @@ function TasksPageContent() {
     const onDropStatus = async (taskId: string, nextStatus: string) => {
         if (!canEdit) return;
         const task = data?.items.find((item) => item.id === taskId);
-        if (!task || task.status === nextStatus) return;
+        if (!task?.permissions?.status || task.status === nextStatus || pendingMoves.current.has(taskId)) return;
+        pendingMoves.current.add(taskId);
+        const patch = dispatch(taskflowApi.util.updateQueryData("getTasks", queryArgs, (draft) => {
+            const card = draft.items.find((item) => item.id === taskId);
+            if (card) card.status = nextStatus as TaskListItem["status"];
+        }));
         try {
             await updateTask({
                 id: taskId,
@@ -207,7 +228,10 @@ function TasksPageContent() {
             }).unwrap();
             toast.success(t("statusUpdated"));
         } catch (error) {
+            patch.undo();
             toast.error(getApiErrorMessage(error, t("statusError")));
+        } finally {
+            pendingMoves.current.delete(taskId);
         }
     };
 

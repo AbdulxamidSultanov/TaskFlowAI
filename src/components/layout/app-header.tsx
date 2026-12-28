@@ -32,6 +32,7 @@ import { Link, usePathname, useRouter } from "@/i18n/navigation";
 import { languageNames, routing } from "@/i18n/routing";
 import {
     useGetNotificationsQuery,
+    useGetUnreadCountQuery,
     useLogoutMutation,
     useMarkAllNotificationsReadMutation,
     useMarkNotificationReadMutation,
@@ -78,9 +79,16 @@ export function AppHeader({ onMenuClick }: { onMenuClick: () => void }) {
     const profileRef = useRef<HTMLDivElement>(null);
     const searchInputRef = useRef<HTMLInputElement>(null);
 
-    const { data: notifications } = useGetNotificationsQuery(
+    const { data: badge } = useGetUnreadCountQuery(undefined, {
+        skip: notificationsOpen,
+        pollingInterval: 60000,
+        skipPollingIfUnfocused: true,
+        refetchOnFocus: true,
+        refetchOnMountOrArgChange: true,
+    });
+    const { data: notifications, isLoading: inboxLoading } = useGetNotificationsQuery(
         { pageSize: 6 },
-        { pollingInterval: 60000, refetchOnFocus: true },
+        { skip: !notificationsOpen, refetchOnMountOrArgChange: true },
     );
     const [markRead] = useMarkNotificationReadMutation();
     const [markAll, markAllState] = useMarkAllNotificationsReadMutation();
@@ -163,7 +171,7 @@ export function AppHeader({ onMenuClick }: { onMenuClick: () => void }) {
         }
     };
 
-    const unread = notifications?.unread ?? 0;
+    const unread = (notificationsOpen ? notifications?.unread ?? badge : badge) ?? 0;
 
     return (
         <>
@@ -264,8 +272,9 @@ export function AppHeader({ onMenuClick }: { onMenuClick: () => void }) {
                                         </button>
                                     </div>
                                     <div className="max-h-80 overflow-y-auto">
-                                        {(notifications?.items ?? []).length ===
-                                        0 ? (
+                                        {inboxLoading ? (
+                                            <div className="h-16 animate-pulse bg-surface-hover" />
+                                        ) : (notifications?.items ?? []).length === 0 ? (
                                             <p className="px-3 py-8 text-center text-sm text-text-muted">
                                                 {t("noNotifications")}
                                             </p>

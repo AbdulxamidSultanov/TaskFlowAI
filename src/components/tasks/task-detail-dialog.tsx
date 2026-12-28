@@ -63,7 +63,7 @@ export function TaskDetailDialog({
         { id: taskId ?? "" },
         {
             skip: !open || !taskId,
-            pollingInterval: 30000,
+            pollingInterval: 30000, skipPollingIfUnfocused: true,
             refetchOnFocus: true,
         },
     );

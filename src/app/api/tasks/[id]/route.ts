@@ -10,7 +10,6 @@ import { requireUser } from "@/lib/auth/session";
 import {
     deleteTask,
     getTaskDetail,
-    requireTaskWorkspace,
     updateTask,
 } from "@/lib/services/task-service";
 
@@ -20,7 +19,6 @@ export async function GET(_request: Request, { params }: Params) {
     return handleRoute(async () => {
         const user = await requireUser();
         const { id } = await params;
-        await requireTaskWorkspace(user, id);
         const task = await getTaskDetail(id, user);
 
         if (!task) {

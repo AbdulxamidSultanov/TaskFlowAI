@@ -1,4 +1,4 @@
-import { taskScope, projectScope, departmentScope } from "@/lib/auth/scope";
+import { loadAccess } from "@/lib/auth/scope";
 import type { AuthUser } from "@/lib/auth/session";
 import { and, eq, isNull, ne, or, inArray } from "drizzle-orm";
 import { db } from "@/db";
@@ -160,6 +160,7 @@ export async function deliverReminders(now = new Date(), userId?: string) {
 }
 
 export async function notificationScope(user: AuthUser) {
+    const access=await loadAccess(user);
     return and(
         eq(notifications.userId, user.id),
         or(
@@ -171,7 +172,7 @@ export async function notificationScope(user: AuthUser) {
                     db
                         .select({ id: tasks.id })
                         .from(tasks)
-                        .where(await taskScope(user, undefined, true)),
+                        .where(access.taskFilter(true)),
                 ),
             ),
             and(
@@ -181,7 +182,7 @@ export async function notificationScope(user: AuthUser) {
                     db
                         .select({ id: projects.id })
                         .from(projects)
-                        .where(await projectScope(user)),
+                        .where(access.projectFilter()),
                 ),
             ),
             and(
@@ -191,7 +192,7 @@ export async function notificationScope(user: AuthUser) {
                     db
                         .select({ id: departments.id })
                         .from(departments)
-                        .where(await departmentScope(user)),
+                        .where(await access.departmentFilter()),
                 ),
             ),
         ),

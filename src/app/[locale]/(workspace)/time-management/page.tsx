@@ -6,7 +6,7 @@ import { useWorkspace } from "@/components/workspace/workspace-provider";
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
-import { useGetTasksQuery } from "@/lib/redux/api";
+import { useGetTaskOptionsQuery } from "@/lib/redux/api";
 import {
     useGetTimeReportQuery,
     useLogTimeMutation,
@@ -49,12 +49,11 @@ export default function TimeManagementPage() {
         isError,
         refetch,
     } = useGetTimeReportQuery(params, {
-        pollingInterval: 30000,
+        pollingInterval: 30000, skipPollingIfUnfocused: true,
         refetchOnFocus: true,
     });
-    const { data: taskData } = useGetTasksQuery({
+    const { data: taskData } = useGetTaskOptionsQuery({
         workspaceId: workspace.id,
-        pageSize: 100,
     });
     const [log, logState] = useLogTimeMutation();
     const [stop, stopState] = useStopTimerMutation();
@@ -177,7 +176,7 @@ export default function TimeManagementPage() {
                                         <option value="">
                                             {t("selectTask")}
                                         </option>
-                                        {(taskData?.items ?? [])
+                                        {(taskData ?? [])
                                             .filter(
                                                 (task) =>
                                                     task.status !== "completed",

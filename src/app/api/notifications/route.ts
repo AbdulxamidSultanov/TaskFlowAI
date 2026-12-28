@@ -15,8 +15,15 @@ import { requireRole, requireUser } from "@/lib/auth/session";
 export async function GET(request: Request) {
     return handleRoute(async () => {
         const user = await requireUser();
-        await deliverReminders(new Date(), user.id);
         const url = new URL(request.url);
+        // Badge polls must not run the reminder worker or fetch message bodies.
+        if (url.searchParams.get("countOnly") === "true") {
+            const visible = await notificationScope(user);
+            const [row] = await db.select({value: count()}).from(notifications)
+                .where(and(visible, isNull(notifications.readAt)));
+            return ok({unread: row.value});
+        }
+        await deliverReminders(new Date(), user.id);
         const pagination = getPagination(url);
         const unreadOnly = url.searchParams.get("unread") === "true";
 
