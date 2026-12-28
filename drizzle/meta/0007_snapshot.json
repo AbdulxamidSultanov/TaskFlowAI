@@ -658,7 +658,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "ai_task_drafts_confirmed_by_id_users_id_fk": {

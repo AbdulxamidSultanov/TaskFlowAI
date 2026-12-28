@@ -23,21 +23,27 @@ export async function GET() {
             .where(await departmentScope(actor))
             .orderBy(asc(departments.name));
 
+        const [visibleIds, projectFilter, taskFilter] = await Promise.all([
+            visibleUserIds(actor),
+            projectScope(actor),
+            taskScope(actor),
+        ]);
+
         const [userCounts, projectCounts, taskCounts] = await Promise.all([
             db
                 .select({ departmentId: users.departmentId, value: count() })
                 .from(users)
-                .where(inArray(users.id, await visibleUserIds(actor)))
+                .where(inArray(users.id, visibleIds))
                 .groupBy(users.departmentId),
             db
                 .select({ departmentId: projects.departmentId, value: count() })
                 .from(projects)
-                .where(await projectScope(actor))
+                .where(projectFilter)
                 .groupBy(projects.departmentId),
             db
                 .select({ departmentId: tasks.departmentId, value: count() })
                 .from(tasks)
-                .where(await taskScope(actor))
+                .where(taskFilter)
                 .groupBy(tasks.departmentId),
         ]);
 

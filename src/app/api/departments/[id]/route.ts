@@ -36,6 +36,12 @@ export async function GET(_request: Request, { params }: Params) {
             throw new ApiError(404, "Department not found", "NOT_FOUND");
         }
 
+        const [visibleIds, projectFilter, taskFilter] = await Promise.all([
+            visibleUserIds(actor),
+            projectScope(actor),
+            taskScope(actor),
+        ]);
+
         const [userCount, projectCount, taskCount, members] = await Promise.all(
             [
                 db
@@ -44,24 +50,19 @@ export async function GET(_request: Request, { params }: Params) {
                     .where(
                         and(
                             eq(users.departmentId, id),
-                            inArray(users.id, await visibleUserIds(actor)),
+                            inArray(users.id, visibleIds),
                         ),
                     ),
                 db
                     .select({ value: count() })
                     .from(projects)
                     .where(
-                        and(
-                            eq(projects.departmentId, id),
-                            await projectScope(actor),
-                        ),
+                        and(eq(projects.departmentId, id), projectFilter),
                     ),
                 db
                     .select({ value: count() })
                     .from(tasks)
-                    .where(
-                        and(eq(tasks.departmentId, id), await taskScope(actor)),
-                    ),
+                    .where(and(eq(tasks.departmentId, id), taskFilter)),
                 db
                     .select({
                         id: users.id,
@@ -76,7 +77,7 @@ export async function GET(_request: Request, { params }: Params) {
                     .where(
                         and(
                             eq(users.departmentId, id),
-                            inArray(users.id, await visibleUserIds(actor)),
+                            inArray(users.id, visibleIds),
                         ),
                     ),
             ],

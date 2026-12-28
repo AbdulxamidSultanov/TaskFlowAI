@@ -1,6 +1,6 @@
 // Run after npm run build. All writes and server processes use a disposable database.
 import assert from "node:assert/strict";
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -46,23 +46,19 @@ try {
     await new Promise((resolve) => allocator.close(resolve));
     const base = `http://127.0.0.1:${port}`;
     const output = openSync(join(dir, "server.log"), "w");
-    try {
-        server = spawn(
-            process.execPath,
-            [
-                "node_modules/tsx/dist/cli.mjs",
-                "scripts/run.ts",
-                "--production",
-                "--port",
-                String(port),
-                "--hostname",
-                "127.0.0.1",
-            ],
-            { env, stdio: ["ignore", output, output], detached: true },
-        );
-    } finally {
-        closeSync(output);
-    }
+    server = spawn(
+        process.execPath,
+        [
+            "node_modules/tsx/dist/cli.mjs",
+            "scripts/run.ts",
+            "--production",
+            "--port",
+            String(port),
+            "--hostname",
+            "127.0.0.1",
+        ],
+        { env, stdio: ["ignore", output, output], detached: true },
+    );
     let ready = false;
     for (let n = 0; n < 80; n++) {
         try {
@@ -399,5 +395,12 @@ try {
         }
         await delay(500);
     }
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    try {
+        rmSync(dir, {
+            recursive: true,
+            force: true,
+            maxRetries: 5,
+            retryDelay: 100,
+        });
+    } catch {}
 }

@@ -655,7 +655,11 @@ export const taskflowApi = createApi({
             providesTags: ["AiMessage"],
         }),
         sendAiMessage: builder.mutation<
-            {userMessage: types.AiMessage; assistantMessage: types.AiMessage},
+            {
+                userMessage: types.AiMessage;
+                assistantMessage: types.AiMessage;
+
+            },
             {conversationId: string; data: types.AiMessageCreateInput}
         >({
             query: ({conversationId, data}) => ({
@@ -667,6 +671,7 @@ export const taskflowApi = createApi({
                 unwrap<{
                     userMessage: types.AiMessage;
                     assistantMessage: types.AiMessage;
+
                 }>(response),
             invalidatesTags: ["AiMessage", "AiConversation"],
         }),
