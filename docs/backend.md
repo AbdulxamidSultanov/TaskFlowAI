@@ -13,6 +13,8 @@
 
 ## Быстрый старт
 
+Для новой пустой локальной базы сначала [проверьте путь к SQLite](local-setup.md). Если база уже содержит данные, используйте `npm run db:migrate` вместо `db:setup` и сохраните существующий файл окружения.
+
 ```bash
 npm install
 cp .env.example .env.local
@@ -123,6 +125,14 @@ curl -c cookies.txt -H 'content-type: application/json' \
 curl -b cookies.txt http://localhost:3000/api/auth/me
 ```
 
+## Загрузка рабочего пространства
+
+`getAuthUser()` читает сессию, пользователя и отдел одним запросом. Если с последней активности прошло больше пяти минут, возможен дополнительный `UPDATE lastUsedAt`. Проверки срока действия, активности аккаунта и версии сессии сохраняются.
+
+[Сервис bootstrap](../src/lib/services/bootstrap.ts) параллельно читает настройки и доступные пространства со счётчиками. Членства формируются из тех же строк. Глобальный администратор может видеть пространство без записи о членстве. В таком случае оно есть в `workspaces` и отсутствует в `memberships`.
+
+[Контекст доступа](../src/lib/auth/scope.ts) строится для одного чтения или транзакции. Он позволяет повторно использовать список доступных людей при построении условий для задач, проектов и уведомлений. После изменения состава команды контекст нужно получить заново. Подробнее в [правилах доступа](my-day-and-task-access.md) и [результатах замеров](performance.md).
+
 ## Endpoints
 
 ### Служебные
@@ -138,6 +148,7 @@ curl -b cookies.txt http://localhost:3000/api/auth/me
 | POST | `/api/auth/register` | public | Регистрация; создаёт сессию |
 | POST | `/api/auth/login` | public | Вход |
 | POST | `/api/auth/logout` | auth | Выход, удаление сессии |
+| GET | `/api/bootstrap` | auth | `data` содержит `user`, `settings`, `memberships`, `workspaces` |
 | GET | `/api/auth/me` | auth | Текущий пользователь, настройки, workspace-членства |
 
 `POST /api/auth/register`
@@ -198,6 +209,7 @@ curl -b cookies.txt http://localhost:3000/api/auth/me
 
 | Метод | Путь | Доступ | Описание |
 |---|---|---|---|
+| GET | `/api/tasks/options?workspaceId=…` | auth | До 100 видимых неархивных задач. Поля `id`, `title`, `status`. Сортировка по сроку, затем по убыванию даты создания |
 | GET | `/api/tasks` | auth | Список + фильтры + пагинация |
 | POST | `/api/tasks` | workspace member | Создать |
 | GET | `/api/tasks/[id]` | workspace member | Задача, теги, комментарии |
@@ -242,6 +254,7 @@ curl -b cookies.txt http://localhost:3000/api/auth/me
 
 | Метод | Путь | Доступ | Описание |
 |---|---|---|---|
+| GET | `/api/notifications?countOnly=true` | auth | Только `data.unread`. Без генерации напоминаний и загрузки сообщений |
 | GET | `/api/notifications` | auth | Только свои; `unread=true`, пагинация |
 | POST | `/api/notifications` | admin/manager | Создать уведомление |
 | PATCH | `/api/notifications/[id]` | owner/admin | Отметить прочитанным |

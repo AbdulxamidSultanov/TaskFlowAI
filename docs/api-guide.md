@@ -104,7 +104,30 @@ credentials: "include"
 
 Используйте готовые hooks из `src/lib/redux/api.ts`.
 
-### 4.1. Текущий пользователь
+### 4.1. Данные при входе
+
+`WorkspaceProvider` вызывает `useGetBootstrapQuery`. Внутри провайдера используйте готовый контекст. Так компонент не запускает повторную загрузку профиля и списка рабочих пространств.
+
+```tsx
+"use client";
+
+import { useWorkspace } from "@/components/workspace/workspace-provider";
+
+export function WorkspaceTitle() {
+    const { user, workspace } = useWorkspace();
+    return <span>{user.name} · {workspace.name}</span>;
+}
+```
+
+| Запрос | Что возвращает клиенту RTK Query |
+|---|---|
+| `useGetBootstrapQuery()` | Профиль, настройки, членства и пространства со счётчиками |
+| `useGetTaskOptionsQuery({ workspaceId })` | Массив до 100 объектов с полями `id`, `title`, `status`. Для полного списка используйте `useGetTasksQuery` с пагинацией |
+| `useGetUnreadCountQuery()` | Число непрочитанных уведомлений из `data.unread` |
+
+При повторном монтировании провайдер обновляет bootstrap, если с успешного ответа прошло не менее 60 секунд. Неиспользуемые записи кэша хранятся в памяти по умолчанию 300 секунд после последней отписки. Это не период опроса. После перезагрузки вкладки API-данные загружаются заново.
+
+Вне провайдера по-прежнему доступен отдельный запрос профиля.
 
 ```tsx
 "use client";
@@ -212,7 +235,7 @@ export function CreateTaskButton() {
 }
 ```
 
-После успешной мутации RTK Query автоматически инвалидирует теги `Task`, `Project`, `Analytics`, `Notification`, поэтому связанные запросы перезагрузятся.
+После успешной мутации RTK Query автоматически инвалидирует теги `Task`, `Project`, `Workspace`, `Analytics`, `Notification`, поэтому связанные запросы перезагрузятся.
 
 ### 4.4. Вход и выход
 
@@ -277,17 +300,22 @@ const store = useAppStore();
 ```text
 Me, Department, User, Workspace, WorkspaceMember, Project, Task,
 Comment, CalendarEvent, Notification, Tag, Analytics,
-AiConversation, AiMessage, AiPlan, Settings
+AiConversation, AiMessage, AiPlan, AiTaskDraft, Settings
 ```
 
 Мутации возвращают `invalidatesTags`, поэтому после изменения данных:
 
 - список задач обновится после `createTask`, `updateTask`, `deleteTask`;
-- проекты и аналитика обновятся после изменений задач;
+- при успешном изменении только названия или описания инвалидируется общий тег `Task`. Другие изменения задачи также затрагивают `Project`, `Workspace`, `Analytics` и `Notification`;
+- добавление комментария инвалидирует тег `Comment` с ID задачи. На него подписаны карточка и список комментариев этой задачи;
 - уведомления обновятся после действий, которые их создают;
 - настройки обновятся после `updateSettings`.
 
 Если добавляете новый endpoint, выбирайте существующий тег или добавьте новый в массив `tagTypes`.
+
+При переносе карточки Kanban клиент сразу меняет статус в кэше текущего списка. При ошибке PATCH вызывается `patch.undo()`. Поиск отправляет запрос после паузы в 300 мс.
+
+Пока панель уведомлений закрыта, заголовок запрашивает счётчик раз в минуту. При открытии загружаются шесть сообщений. Опрос счётчика, доски, карточки и отчёта времени приостанавливается при потере фокуса.
 
 ## 6. Как добавить новый endpoint
 
@@ -432,6 +460,9 @@ if (error && "data" in error) {
 
 | Группа | Методы |
 |---|---|
+| Старт | `GET /api/bootstrap` |
+| Выбор задачи | `GET /api/tasks/options?workspaceId=…` |
+| Счётчик | `GET /api/notifications?countOnly=true` |
 | Health | `GET /api/health` |
 | Auth | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` |
 | Departments | `GET/POST /api/departments`, `GET/PATCH/DELETE /api/departments/:id` |
