@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import {
     taskflowApi,
-    useGetTasksQuery,
+    useGetTaskOptionsQuery,
     useUpdateTaskMutation,
 } from "@/lib/redux/api";
 import { useWorkspace } from "@/components/workspace/workspace-provider";
@@ -57,10 +57,10 @@ export function TaskExtras({
     const { workspace } = useWorkspace();
     const canEdit = permissions?.manageDependencies ?? false;
     const { data } = api.useGetExtrasQuery(taskId);
-    const { data: tasks } = useGetTasksQuery({
-        workspaceId: workspace.id,
-        pageSize: 100,
-    });
+    const { data: tasks } = useGetTaskOptionsQuery(
+        { workspaceId: workspace.id },
+        { skip: !canEdit || Boolean(archivedAt) },
+    );
     const [dependency, setDependency] = useState("");
     const [change, state] = api.useSetDependencyMutation();
     const [update, updateState] = useUpdateTaskMutation();
@@ -118,8 +118,7 @@ export function TaskExtras({
                         onChange={(e) => setDependency(e.target.value)}
                     >
                         <option value="">{t("selectDependency")}</option>
-                        {tasks?.items
-                            .filter(
+                        {tasks?.filter(
                                 (task) =>
                                     task.id !== taskId &&
                                     !data?.dependencies.some(
